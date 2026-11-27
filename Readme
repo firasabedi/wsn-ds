@@ -1,0 +1,176 @@
+# Rare-Attack Coverage in Windowed WSN-DS Intrusion Detection
+
+Code and frozen results for the paper:
+
+> **Rare-Attack Coverage in Windowed WSN-DS Intrusion Detection: A Leakage-Free Evaluation and a Multi-Objective Window-Admission Policy**
+> Firas Abedi. Submitted to *Ad Hoc Networks* (Elsevier).
+
+## What this repository shows
+
+On the WSN-DS benchmark, a standard windowed detector reaches **99.98% accuracy and 0.9995 macro-F1** under a leakage-free protocol, yet detects only **1.7%** of the scheduling (TDMA) attack windows on the main partition and **none at all** on two of four further partitions. The cause is structural: a fixed purity threshold discards most short-duration attack windows before classification, so they never enter the test set or the accuracy denominator.
+
+The repository reproduces that finding and the remediation study:
+
+- A **target-class coverage recall** metric, computed in window space against the candidate pool counted *before* admission, makes the loss measurable.
+- A per-class admission policy obtained by **multi-objective optimisation (NSGA-II)** raises TDMA coverage from 1.7% to **60%** (a 35-fold increase) at a cost of about 0.01 in macro-F1.
+- That evolved policy **matches, but does not exceed**, a closed-form persistence-adaptive rule (PAP) on held-out hypervolume. An unseeded (random-initialisation) control confirms this is not an artefact of seeding the search with PAP.
+- **Variant B** (jointly tuning the classifier's hyperparameters) **generalises worse** than PAP on every run.
+- A cross-dataset check on **UNSW-NB15** shows a respectable aggregate score can coexist with poor rare-class recall; the windowed-admission *mechanism* remains specific to round-structured data.
+
+This is an evaluation-and-method study, not a SOTA-accuracy claim. Every number in the paper is produced by the scripts here and stored under `results/`.
+
+## Repository layout
+
+```
+code/        reproduction scripts and the self-contained pipeline
+results/     frozen per-run result JSONs that back every table and figure
+data/        where you place the datasets (not redistributed here)
+requirements.txt
+CITATION.cff
+LICENSE
+```
+
+### `code/`
+| File | Role |
+|------|------|
+| `wsn_ds_loader.py` | Raw-CSV parsing, per-node/round structure recovery, node-disjoint split |
+| `persistence_adaptive_windowing.py` | Windowing + the closed-form PAP threshold rule |
+| `objectives.py` | Macro-F1 and target-class coverage-recall objectives |
+| `nsga2_admission_policy.py` | Variant A policy evaluator + pymoo problem (thresholds only) |
+| `nsga2_variant_b.py` | Variant B genome (thresholds + RF hyperparameters) |
+| `windows_cache.py` | Threshold-independent candidate-window cache |
+| `run_pilot.py` | Smoke test / pilot run (de-risking) |
+| `run_full_study.py` | Headline study, Variant A (PAP-seeded) |
+| `run_full_study_vb.py` | Variant B study |
+| `run_unseeded_control.py` | Unseeded (random-init) NSGA-II control |
+| `w_tau_sweep.py` | Window-length sweep at fixed tau (structural-collapse demonstration) |
+| `unsw_rareclass_experiment.py` | UNSW-NB15 cross-dataset measurement check |
+| `compute_revision_stats.py` | Confusion matrices, class distribution, CIs and sign test |
+
+## Requirements
+
+Python 3.10+ and:
+
+```
+pip install -r requirements.txt
+```
+
+Core dependencies: `numpy`, `pandas`, `scikit-learn`, `pymoo` (tested with pymoo 0.6.2). The pipeline runs on CPU.
+
+## Data
+
+The datasets are **not redistributed** in this repository.
+
+- **WSN-DS** (Almomani, Al-Kasasbeh & Al-Akhras, *Journal of Sensors* 2016, DOI 10.1155/2016/4731953). Obtain `WSN-DS.csv` from the original source and place it at `data/raw/WSN-DS.csv`, or pass `--csv <path>` / set the `WSN_DS_CSV` environment variable. See `data/README.md`.
+- **UNSW-NB15** (Moustafa & Slay 2015) is optional and used only by `unsw_rareclass_experiment.py`. Place its CSVs under `data/unsw/` or set `UNSW_DATA_DIR`.
+
+## Reproducing the results
+
+Run the scripts from inside the `code/` directory. Defaults write to `../results/`.
+
+```bash
+cd code
+
+# 1. Pilot / smoke test (fast correctness check)
+python run_pilot.py --smoke
+python run_pilot.py --pop 8 --gen 3 --rf 150 --out ../results/pilot
+
+# 2. Headline study (Variant A, PAP-seeded) — main + robustness partitions
+python run_full_study.py --csv ../data/raw/WSN-DS.csv --out ../results/full_study
+
+# 3. Unseeded (random-init) NSGA-II control
+python run_unseeded_control.py --csv ../data/raw/WSN-DS.csv
+
+# 4. Window-length sweep at fixed tau (structural-collapse demonstration)
+python w_tau_sweep.py --csv ../data/raw/WSN-DS.csv
+
+# 5. Variant B (joint classifier co-tuning) — negative result
+python run_full_study_vb.py --csv ../data/raw/WSN-DS.csv --out ../results/full_study_vb
+
+# 6. Revision statistics (confusion matrices, CIs, sign test)
+python compute_revision_stats.py
+
+# 7. Cross-dataset check (optional; needs UNSW-NB15)
+python unsw_rareclass_experiment.py
+```
+
+Each script writes one JSON per run and is resumable: an existing output file is skipped, so an interrupted study resumes where it stopped.
+
+### Expected runtimes
+
+Measured on a single CPU machine (the per-run times are recorded in each JSON's `elapsed_seconds`).
+
+| Step | Scope | Approx. time |
+|------|-------|--------------|
+| `run_pilot.py --smoke` | subsampled, tiny EA | < 1 min |
+| `run_pilot.py` (pop 8, gen 3) | 1 seed, full data | ~8 min |
+| `w_tau_sweep.py` | 4 window lengths | ~1.5 min |
+| `run_full_study.py` | main partition, per EA seed | ~1.6 h |
+| `run_full_study.py` | robustness partition, per run | ~22 min |
+| `run_full_study.py` | full grid (all partitions + seeds) | ~6.5 h |
+| `run_unseeded_control.py` | 3 EA seeds, main partition | ~5 h |
+| `run_full_study_vb.py` | Variant B, per run (up to ~4.8 h on the slowest partition) | ~2.4–4.8 h |
+| `unsw_rareclass_experiment.py` | one RF fit on the official split | ~1–3 min |
+| `compute_revision_stats.py` | reads JSONs + recomputes from CSV | a few min |
+
+### Example output
+
+`run_unseeded_control.py` prints, and appends to `results/unseeded_control/unseeded_control.log`:
+
+```
+=== Unseeded control start 2026-11-26 14:50:06 ===
+Loading and decoding WSN-DS ...
+  windows: train=177786 val=3221 test=6474
+  pap test: macro=0.9912 cov=0.6
+ unseeded run part42 eas2026 pop24 gen20
+  WROTE U_main_part42_eas2026.json  front=24  HV_test=0.59424  PAP_point_HV=0.59472  (3257s)
+```
+
+The unseeded search reaches a held-out test hypervolume of 0.594, just below PAP's operating point (0.595), on every seed — it rediscovers PAP's frontier without exceeding it.
+
+## Verify the headline numbers without re-running
+
+The frozen JSONs under `results/` let you check the paper's main claims directly. From the repository root:
+
+```python
+import json, glob
+from statistics import mean
+
+# 1. Fixed-threshold vs PAP TDMA coverage at W=10 (main partition) -> the 1.7% -> 60% headline
+row = next(r for r in json.load(open("results/w_tau_sweep.json"))["rows"] if r["W"] == 10)
+print(f"TDMA coverage @ W=10:  fixed={row['fixed']['tdma_coverage']:.3f}  PAP={row['pap']['tdma_coverage']:.3f}")
+# -> fixed=0.017  PAP=0.600
+
+# 2. Evolved Variant A vs PAP on held-out test hypervolume (main partition, over EA seeds)
+ev, pap = [], None
+for f in glob.glob("results/full_study/A_main_part42_*.json"):
+    d = json.load(open(f))
+    ev.append(d["hypervolume_test"])
+    p = d["baselines"]["pap"]["test"]
+    pap = p["macro_f1"] * p["tdma_coverage"]          # PAP's single-point hypervolume
+print(f"Evolved mean HV={mean(ev):.4f}  PAP HV={pap:.4f}  -> evolved does not exceed PAP")
+# -> Evolved mean HV=0.5941  PAP HV=0.5947
+```
+
+Both results reproduce the paper exactly: coverage collapses to 1.7% under the fixed threshold and is restored to 60% by the per-class rule, and the evolved front stays marginally below the closed-form PAP point rather than beating it.
+
+## How the results map to the paper
+
+| `results/…` | Backs |
+|-------------|-------|
+| `full_study/A_main_*` , `A_robust_*` | Headline coverage results, hypervolume table (Variant A vs PAP) |
+| `full_study_vb/B_*` | Variant B table (worse than PAP on every run) |
+| `unseeded_control/U_main_*` | Unseeded-control paragraph (matches PAP, never exceeds) |
+| `w_tau_sweep.json` | Window-length sweep table (fixed-tau collapse; PAP restores coverage) |
+| `unsw_rareclass.json` | UNSW-NB15 cross-dataset table |
+| `revision_stats.json` | Confusion matrices, class distribution, confidence intervals, sign test |
+
+The frozen JSONs let you verify every reported number without re-running the search.
+
+## Citation
+
+See `CITATION.cff`. Please cite the paper if you use this code or the protocol.
+
+## License
+
+Released under the MIT License (see `LICENSE`). **Confirm this is the license you want before making the repository public** — change `LICENSE` if you prefer a different one.
